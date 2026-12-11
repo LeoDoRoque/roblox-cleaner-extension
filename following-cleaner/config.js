@@ -6,7 +6,6 @@ window.RFC_CONFIG = {
   color: "#7c3aed",
   noun: "folNoun",
   roundIcons: true,
-  delay: 800,
   removeLabel: "folRemove",
   emptyText: "folEmpty",
   confirmText: "folConfirm",
@@ -27,13 +26,13 @@ window.RFC_CONFIG = {
 
     // 2) Names in batches of 100
     const users = new Map();
-    for (let i = 0; i < ids.length; i += 100) {
+    await api.mapLimit(api.chunks(ids, 100), 3, async (chunk) => {
       const data = await api.rjson("https://users.roblox.com/v1/users", {
         method: "POST",
-        body: JSON.stringify({ userIds: ids.slice(i, i + 100), excludeBannedUsers: false }),
+        body: JSON.stringify({ userIds: chunk, excludeBannedUsers: false }),
       });
       for (const u of data.data || []) users.set(u.id, u);
-    }
+    });
 
     return ids.map((id) => {
       const u = users.get(id) || {};

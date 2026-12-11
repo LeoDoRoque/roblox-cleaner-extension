@@ -6,7 +6,7 @@
   if (!CFG || window.__rfcLoaded) return;
   window.__rfcLoaded = true;
 
-  const DELAY_MS = CFG.delay || 600;
+  const CONCURRENCY = CFG.concurrency || 3; // removals running at the same time
   let csrfToken = null;
   let userId = null;
   let items = []; // { id, name, sub, link, icon, disabled, disabledReason, selected, status: "" | "removed" | "error" }
@@ -14,6 +14,29 @@
   let cancelRequested = false;
 
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+  // Adaptive pause between actions: speeds up while Roblox accepts, slows down on "too many requests".
+  const pacer = {
+    min: CFG.minDelay || 100,
+    max: 8000,
+    delay: CFG.minDelay || 100,
+    ok() { this.delay = Math.max(this.min, Math.round(this.delay * 0.85)); },
+    limited() { this.delay = Math.min(this.max, Math.max(1500, this.delay * 2)); },
+  };
+
+  // Runs fn over list with at most `limit` calls in flight.
+  async function mapLimit(list, limit, fn) {
+    const results = new Array(list.length);
+    let next = 0;
+    async function worker() {
+      while (next < list.length) {
+        const i = next++;
+        results[i] = await fn(list[i], i);
+      }
+    }
+    await Promise.all(Array.from({ length: Math.min(limit, list.length) }, worker));
+    return results;
+  }
 
   // Firefox: content scripts must use content.fetch so requests go out as the roblox.com page
   // (with its cookies and Origin). Chrome/Edge: the normal fetch already does that.
@@ -44,16 +67,22 @@
         csrfToken = meta ? meta.getAttribute("data-token") : null;
       }
       if (csrfToken) headers["x-csrf-token"] = csrfToken;
+      options = { ...options, _sentToken: csrfToken };
       if (options.body) headers["Content-Type"] = "application/json";
     }
-    const res = await pageFetch(url, { ...options, method, headers, credentials: "include" });
+    const { _sentToken, ...fetchOptions } = options;
+    const res = await pageFetch(url, { ...fetchOptions, method, headers, credentials: "include" });
     const newToken = res.headers.get("x-csrf-token");
-    if (res.status === 403 && newToken && newToken !== csrfToken && retry < 2) {
+    // Retry when Roblox hands out a token different from the one this request carried
+    // (several parallel requests may get it at the same time).
+    if (res.status === 403 && newToken && newToken !== _sentToken && retry < 2) {
       csrfToken = newToken;
       return rfetch(url, options, retry + 1);
     }
-    if (res.status === 429 && retry < 5) {
-      await sleep(3000 * (retry + 1));
+    if (res.status === 429 && retry < 6) {
+      pacer.limited();
+      const retryAfter = Number(res.headers.get("retry-after")) * 1000;
+      await sleep(retryAfter > 0 ? retryAfter : pacer.delay * (retry + 1));
       return rfetch(url, options, retry + 1);
     }
     return res;
@@ -71,32 +100,43 @@
     return (await res.json()).id;
   }
 
-  // Loads thumbnails in batches. path e.g. "v1/users/avatar-headshot", param e.g. "userIds"
+  // Splits a list into chunks of `size`.
+  const chunks = (list, size) => Array.from({ length: Math.ceil(list.length / size) }, (_, i) => list.slice(i * size, i * size + size));
+
+  // Loads thumbnails in parallel batches. path e.g. "v1/users/avatar-headshot", param e.g. "userIds"
   async function loadThumbs(list, path, param) {
-    for (let i = 0; i < list.length; i += 50) {
-      const chunk = list.slice(i, i + 50);
+    await mapLimit(chunks(list, 50), 4, async (chunk) => {
       try {
         const data = await rjson(
           `https://thumbnails.roblox.com/${path}?${param}=${chunk.map((x) => x.id).join(",")}&size=150x150&format=Png&isCircular=false`
         );
-        const map = new Map((data.data || []).map((t) => [t.targetId, t.imageUrl]));
-        for (const it of chunk) it.icon = map.get(it.id) || null;
+        const map = new Map((data.data || []).map((x) => [x.targetId, x.imageUrl]));
+        for (const it of chunk) {
+          it.icon = map.get(it.id) || null;
+          const r = rows.get(it.id);
+          if (r && it.icon) r.img.src = it.icon;
+        }
       } catch (_) { /* icons are optional */ }
-      if (i % 200 === 0) renderList();
-    }
+    });
   }
 
-  const api = { rfetch, rjson, loadThumbs, sleep, t, lang: window.RFC_LANG };
+  const api = { rfetch, rjson, loadThumbs, mapLimit, chunks, sleep, t, lang: window.RFC_LANG };
 
   // ---------- UI ----------
-  let overlay, listEl, statusEl, countEl, searchInput, removeBtn, cancelBtn, progressBar;
+  let overlay, listEl, emptyEl, statusEl, countEl, searchInput, removeBtn, cancelBtn, progressBar;
+  const rows = new Map(); // item id -> { row, cb, img, st }
 
   function buildPanel() {
-    searchInput = el("input", { class: "rfc-search", type: "text", placeholder: t("search"), oninput: renderList });
+    let searchTimer = null;
+    searchInput = el("input", {
+      class: "rfc-search", type: "text", placeholder: t("search"),
+      oninput: () => { clearTimeout(searchTimer); searchTimer = setTimeout(renderList, 120); },
+    });
     countEl = el("span", { class: "rfc-count" });
     statusEl = el("div", { class: "rfc-status" });
     progressBar = el("div", { class: "rfc-progress-fill" });
     listEl = el("div", { class: "rfc-list" });
+    emptyEl = el("div", { class: "rfc-empty", text: t("nothingFound") });
     removeBtn = el("button", { class: "rfc-btn rfc-danger", text: t(CFG.removeLabel), onclick: removeSelected });
     cancelBtn = el("button", { class: "rfc-btn", text: t("stop"), style: "display:none", onclick: () => (cancelRequested = true) });
 
@@ -142,49 +182,69 @@
     );
   }
 
-  function setVisibleSelection(v) { for (const it of visibleItems()) if (!it.disabled) it.selected = v; renderList(); }
-  function setAllSelection(v) { for (const it of items) if (!it.disabled) it.selected = v; renderList(); }
+  function setVisibleSelection(v) { for (const it of visibleItems()) if (!it.disabled) { it.selected = v; updateRow(it); } updateCount(); }
+  function setAllSelection(v) { for (const it of items) if (!it.disabled) { it.selected = v; updateRow(it); } updateCount(); }
 
   function updateCount() {
-    const remaining = items.filter((it) => it.status !== "removed").length;
-    const selected = items.filter((it) => it.selected && it.status !== "removed").length;
+    let remaining = 0, selected = 0;
+    for (const it of items) {
+      if (it.status === "removed") continue;
+      remaining++;
+      if (it.selected) selected++;
+    }
     countEl.textContent = t("count", remaining, t(CFG.noun), selected);
     removeBtn.disabled = running || selected === 0;
   }
 
-  function renderList() {
-    listEl.replaceChildren();
-    const vis = visibleItems();
-    if (!vis.length && items.length) listEl.appendChild(el("div", { class: "rfc-empty", text: t("nothingFound") }));
-    for (const it of vis) {
-      const cb = el("input", { type: "checkbox" });
-      cb.checked = it.selected;
-      cb.disabled = running || it.disabled;
-      const img = el("img", { class: "rfc-icon" + (CFG.roundIcons ? " rfc-round" : ""), alt: "" });
-      if (it.icon) img.src = it.icon;
-      const text = el("div", { class: "rfc-text" }, [
-        el("a", { class: "rfc-name", text: it.name, href: it.link || "#", target: "_blank", rel: "noopener" }),
-      ]);
-      if (it.sub) text.appendChild(el("div", { class: "rfc-sub", text: it.sub }));
-      const statusText = it.status === "removed" ? t("statusRemoved") : it.status === "error" ? t("statusError") : "";
-      const st = el("span", { class: "rfc-row-status", text: statusText || (it.disabled ? it.disabledReason : "") });
-      const row = el("label", { class: "rfc-row" }, [cb, img, text, st]);
+  // Creates a row once; later changes only touch that row.
+  function getRow(it) {
+    let r = rows.get(it.id);
+    if (r) return r;
+    const cb = el("input", { type: "checkbox" });
+    const img = el("img", { class: "rfc-icon" + (CFG.roundIcons ? " rfc-round" : ""), alt: "", loading: "lazy" });
+    if (it.icon) img.src = it.icon;
+    const text = el("div", { class: "rfc-text" }, [
+      el("a", { class: "rfc-name", text: it.name, href: it.link || "#", target: "_blank", rel: "noopener" }),
+    ]);
+    if (it.sub) text.appendChild(el("div", { class: "rfc-sub", text: it.sub }));
+    const st = el("span", { class: "rfc-row-status" });
+    const row = el("label", { class: "rfc-row" }, [cb, img, text, st]);
+    cb.addEventListener("change", () => {
+      it.selected = cb.checked;
       row.classList.toggle("rfc-selected", it.selected);
-      row.classList.toggle("rfc-disabled", !!it.disabled);
-      row.classList.toggle("rfc-error", it.status === "error");
-      cb.addEventListener("change", () => {
-        it.selected = cb.checked;
-        row.classList.toggle("rfc-selected", it.selected);
-        updateCount();
-      });
-      listEl.appendChild(row);
-    }
+      updateCount();
+    });
+    r = { row, cb, img, st };
+    rows.set(it.id, r);
+    updateRow(it);
+    return r;
+  }
+
+  function updateRow(it) {
+    const r = rows.get(it.id);
+    if (!r) return;
+    r.cb.checked = it.selected;
+    r.cb.disabled = running || !!it.disabled;
+    const statusText = it.status === "removed" ? t("statusRemoved") : it.status === "error" ? t("statusError") : "";
+    r.st.textContent = statusText || (it.disabled ? it.disabledReason : "");
+    r.row.classList.toggle("rfc-selected", it.selected);
+    r.row.classList.toggle("rfc-disabled", !!it.disabled);
+    r.row.classList.toggle("rfc-error", it.status === "error");
+  }
+
+  function renderList() {
+    const frag = document.createDocumentFragment();
+    const vis = visibleItems();
+    for (const it of vis) frag.appendChild(getRow(it).row);
+    if (!vis.length && items.length) frag.appendChild(emptyEl);
+    listEl.replaceChildren(frag);
     updateCount();
   }
 
   async function loadItems() {
     if (running) return;
     items = [];
+    rows.clear();
     renderList();
     statusEl.textContent = t("loading");
     try {
@@ -194,11 +254,17 @@
       renderList();
       statusEl.textContent = t("loadingImages");
       await CFG.icons(items, api);
-      renderList();
       statusEl.textContent = items.length ? "" : t(CFG.emptyText);
     } catch (e) {
       statusEl.textContent = e.message;
     }
+  }
+
+  function setRunning(v) {
+    running = v;
+    cancelBtn.style.display = v ? "" : "none";
+    for (const it of items) updateRow(it);
+    updateCount();
   }
 
   async function removeSelected() {
@@ -206,26 +272,31 @@
     if (!targets.length) return;
     if (!confirm(t(CFG.confirmText, targets.length))) return;
 
-    running = true;
     cancelRequested = false;
-    cancelBtn.style.display = "";
-    renderList();
+    setRunning(true);
 
-    let ok = 0, fail = 0;
-    for (let i = 0; i < targets.length && !cancelRequested; i++) {
-      const it = targets[i];
-      statusEl.textContent = `${i + 1}/${targets.length}: ${it.name}`;
-      progressBar.style.width = `${((i + 1) / targets.length) * 100}%`;
+    let ok = 0, fail = 0, done = 0;
+    await mapLimit(targets, CONCURRENCY, async (it) => {
+      if (cancelRequested) return;
       let success = false;
       try { success = await CFG.remove(it, userId, api); } catch (_) {}
-      if (success) { it.status = "removed"; it.selected = false; ok++; }
-      else { it.status = "error"; fail++; }
-      renderList();
-      await sleep(DELAY_MS);
-    }
+      done++;
+      if (success) {
+        it.status = "removed"; it.selected = false; ok++;
+        pacer.ok();
+        const r = rows.get(it.id);
+        if (r) r.row.remove();
+      } else {
+        it.status = "error"; fail++;
+        updateRow(it);
+      }
+      statusEl.textContent = `${done}/${targets.length}: ${it.name}`;
+      progressBar.style.width = `${(done / targets.length) * 100}%`;
+      updateCount();
+      await sleep(pacer.delay);
+    });
 
-    running = false;
-    cancelBtn.style.display = "none";
+    setRunning(false);
     progressBar.style.width = "0%";
     statusEl.textContent = (cancelRequested ? t("stopped") : t("done")) + " " +
       t("removedN", ok) + (fail ? t("failedN", fail) : "") + ".";

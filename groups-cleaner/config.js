@@ -5,7 +5,6 @@ window.RFC_CONFIG = {
   fabBottom: 120,
   color: "#c2410c",
   noun: "grpNoun",
-  delay: 800,
   removeLabel: "grpRemove",
   emptyText: "grpEmpty",
   confirmText: "grpConfirm",
