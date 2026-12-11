@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Friends Cleaner for Roblox",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "description": "Unfriend many people on your Roblox account at once. Unofficial.",
   "icons": {
     "16": "icons/icon16.png",

@@ -1,12 +1,13 @@
 # Roblox Cleaner
 
-Three small browser extensions (Chrome, Edge, Brave, Firefox and other Chromium browsers) that let you clean up your **own** Roblox account in bulk, instead of clicking one item at a time.
+Four small browser extensions (Chrome, Edge, Brave, Firefox and other Chromium browsers) that let you clean up your **own** Roblox account in bulk, instead of clicking one item at a time.
 
 | Extension | What it does |
 |---|---|
 | **Favorites Cleaner** | Remove many favorite games at once |
 | **Friends Cleaner** | Unfriend many people at once |
 | **Groups Cleaner** | Leave many groups at once (groups you own are skipped) |
+| **Following Cleaner** | Unfollow many people at once |
 
 > ⚠️ **Unofficial project.** Not affiliated with, endorsed by, or sponsored by Roblox Corporation. Use at your own risk. Removals can't be undone by the extension.
 
@@ -36,12 +37,12 @@ Three small browser extensions (Chrome, Edge, Brave, Firefox and other Chromium 
 
 Temporary add-ons are removed when Firefox restarts. To keep it installed, the add-on needs to be signed by Mozilla.
 
-You can install all three; each one has its own button in the bottom-right corner of roblox.com.
+You can install all four; each one has its own button in the bottom-right corner of roblox.com.
 
 ## Usage
 
 1. Go to [roblox.com](https://www.roblox.com) while logged in.
-2. Click the floating button (★ Favorites, 👥 Friends or 🏠 Groups) or the extension icon.
+2. Click the floating button (Favorites, Friends, Groups or Following) or the extension icon.
 3. Check what you want to remove and confirm.
 
 ## Privacy
@@ -53,7 +54,7 @@ The extensions run only on `www.roblox.com` and talk only to Roblox's own APIs, 
 Each extension folder shares the same files:
 
 - `core.js` – panel, selection and bulk-removal logic
-- `config.js` – what to list and how to remove it (favorites / friends / groups)
+- `config.js` – what to list and how to remove it (favorites / friends / groups / following)
 - `strings.js` – interface text (English and Portuguese)
 - `content.css` – panel styling
 - `background.js` – toggles the panel when you click the extension icon

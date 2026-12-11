@@ -46,6 +46,13 @@
       grpConfirm: "Leave {0} group(s)? To come back you'll have to join again (some groups require approval).",
       grpMembers: "{0} members",
       grpOwner: "you're the owner",
+
+      folTitle: "People I follow",
+      folFab: "Following",
+      folNoun: "following",
+      folRemove: "Unfollow selected",
+      folEmpty: "You're not following anyone.",
+      folConfirm: "Unfollow {0} person(s)?",
     },
     pt: {
       search: "Buscar pelo nome...",
@@ -92,6 +99,13 @@
       grpConfirm: "Sair de {0} grupo(s)? Para voltar, vai ser preciso entrar de novo (alguns grupos exigem aprovação).",
       grpMembers: "{0} membros",
       grpOwner: "você é o dono",
+
+      folTitle: "Pessoas que eu sigo",
+      folFab: "Seguindo",
+      folNoun: "seguindo",
+      folRemove: "Deixar de seguir",
+      folEmpty: "Você não segue ninguém.",
+      folConfirm: "Deixar de seguir {0} pessoa(s)?",
     },
   };
 
