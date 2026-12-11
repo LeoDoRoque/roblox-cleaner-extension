@@ -1,6 +1,6 @@
-# Roblox Cleaner
+# Roblox Cleaner Extension
 
-Four small browser extensions (Chrome, Edge, Brave, Firefox and other Chromium browsers) that let you clean up your **own** Roblox account in bulk, instead of clicking one item at a time.
+**Browser extensions** for Chrome, Edge, Brave and Firefox: four small extensions that let you clean up your **own** Roblox account in bulk, instead of clicking one item at a time.
 
 | Extension | What it does |
 |---|---|
